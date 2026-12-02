@@ -16,12 +16,12 @@ struct EditEntry: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Edit Entry").font(.headline)
-            TextField("Title", text: $draft.title)
-            TextField("URL", text: $address)
+            TextField("Title", text: $draft.title).modifier(TucknoteField())
+            TextField("URL", text: $address).modifier(TucknoteField(icon: "link"))
             if invalidAddress { Text("Enter an HTTP or HTTPS link").font(.caption).foregroundStyle(.red) }
-            CategoryPicker(category: $draft.category)
+            CategoryPicker(categories: inbox.categories, category: $draft.category)
             Text("Note").font(.callout)
-            TextEditor(text: $note).font(.body).frame(height: 100).border(.quaternary)
+            TextEditor(text: $note).font(.body).frame(height: 100).modifier(TucknoteNoteField())
             if let error = inbox.error { Text(error).font(.caption) }
             HStack {
                 Spacer()
@@ -32,11 +32,13 @@ struct EditEntry: View {
                     draft.note = note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : note
                     if inbox.edit(draft, originalTitle: originalTitle) { dismiss() }
                 }
+                .buttonStyle(TucknoteFlatButton(emphasized: true))
                 .keyboardShortcut(.defaultAction)
                 .disabled(trimmedTitle.isEmpty || invalidAddress)
             }
         }
         .padding(20).frame(width: 420)
+        .modifier(TucknoteSurface())
         .onAppear {
             originalTitle = draft.title
             address = draft.url?.absoluteString ?? ""

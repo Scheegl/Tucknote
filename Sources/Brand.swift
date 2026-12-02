@@ -63,12 +63,100 @@ struct BrandMark: View {
     }
 }
 
+struct TucknoteFlatButton: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    var emphasized = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.callout.weight(.medium))
+            .foregroundStyle(emphasized ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.primary))
+            .padding(.horizontal, 8)
+            .frame(minHeight: 26)
+            .background(.tint.opacity(configuration.isPressed ? 0.21 : emphasized ? 0.11 : 0.045),
+                        in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+            .opacity(enabled ? 1 : 0.45)
+    }
+}
+
+struct TucknoteField: ViewModifier {
+    var icon: String? = nil
+    func body(content: Content) -> some View {
+        HStack(spacing: 7) {
+            if let icon {
+                Image(systemName: icon).foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+            content.textFieldStyle(.plain)
+        }
+        .font(.callout)
+        .padding(.horizontal, 9)
+        .frame(minHeight: 28)
+        .background(.tint.opacity(0.055), in: RoundedRectangle(cornerRadius: 6))
+        .overlay {
+            RoundedRectangle(cornerRadius: 6).strokeBorder(.tint.opacity(0.20))
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+struct TucknoteChoices<Choice: Hashable>: View {
+    let choices: [Choice]
+    @Binding var selection: Choice
+    let label: (Choice) -> String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(choices, id: \.self) { choice in
+                Button(label(choice)) { selection = choice }
+                    .buttonStyle(TucknoteFlatButton(emphasized: choice == selection))
+                    .accessibilityAddTraits(choice == selection ? .isSelected : [])
+            }
+        }
+    }
+}
+
+struct TucknoteNoteField: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(.hidden)
+            .padding(5)
+            .background(.tint.opacity(0.055), in: RoundedRectangle(cornerRadius: 6))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6).strokeBorder(.tint.opacity(0.20))
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+struct CaptureDropLabel: View {
+    var active: Bool
+    var hint: String
+
+    var body: some View {
+        Label(active ? "Release to save" : hint, systemImage: "arrow.down.to.line")
+            .font(.callout)
+            .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .background(.tint.opacity(active ? 0.12 : 0.035), in: RoundedRectangle(cornerRadius: 7))
+            .overlay {
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(.tint.opacity(active ? 0.9 : 0.35),
+                                  style: StrokeStyle(lineWidth: 1, dash: [4]))
+                    .allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
+    }
+}
+
 struct TucknoteSurface: ViewModifier {
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
         let dark = scheme == .dark
         content
+            .buttonStyle(TucknoteFlatButton())
             .tint(dark ? Color(red: 1, green: 0.58, blue: 0.75) : Color(red: 0.66, green: 0.15, blue: 0.35))
             .background(dark ? Color(red: 0.12, green: 0.085, blue: 0.105) : Color(red: 1, green: 0.975, blue: 0.984))
     }

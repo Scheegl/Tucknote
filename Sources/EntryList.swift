@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
+@MainActor
 struct EntryList: View {
-    @ObservedObject var inbox: Inbox
+    let inbox: Inbox
     let entries: [Entry]
     @Binding var selected: UUID?
     let compact: Bool
@@ -11,16 +12,35 @@ struct EntryList: View {
     let focusList: () -> Void
     let edit: (Entry) -> Void
     let filterSource: (String) -> Void
+    var searchActions = false
+    var selectableTitles = false
+    var protectTextEditing = false
+    var bulkSelection: Binding<Set<UUID>>? = nil
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(entries) { entry in
-                        EntryRow(inbox: inbox, entry: entry, selected: selected == entry.id,
+                        HStack(spacing: 4) {
+                            if let bulkSelection {
+                                Toggle("Select \(entry.title)", isOn: Binding(
+                                    get: { bulkSelection.wrappedValue.contains(entry.id) },
+                                    set: { enabled in
+                                        if enabled { bulkSelection.wrappedValue.insert(entry.id) }
+                                        else { bulkSelection.wrappedValue.remove(entry.id) }
+                                    }
+                                ))
+                                .toggleStyle(.checkbox)
+                                .labelsHidden()
+                                .accessibilityLabel("Select \(entry.title)")
+                            }
+                            EntryRow(inbox: inbox, entry: entry, selected: selected == entry.id,
                                  compact: compact, showStatus: showStatus, filterSource: filterSource,
+                                 choose: selectableTitles ? { selected = entry.id } : nil,
                                  edit: { edit(entry) })
-                            .id(entry.id)
+                        }
+                        .id(entry.id)
                         Divider()
                     }
                 }
@@ -30,17 +50,29 @@ struct EntryList: View {
         }
         .background {
             EntryKeyboard { event in
-                guard keyboardEnabled else { return false }
+                guard keyboardEnabled,
+                      !protectTextEditing || !(event.window?.firstResponder is NSTextView)
+                else { return false }
                 return EntryKeyboard.handle(event, entries: entries, selected: $selected,
-                    focusList: focusList, edit: edit, archive: archive)
+                    focusList: focusList, edit: { entry in
+                        if searchActions { openSearchEntry(entry) } else { edit(entry) }
+                    }, archive: { archive($0) }, copy: searchActions ? copyEntry : nil)
             }
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
         }
     }
 
+    private func openSearchEntry(_ entry: Entry) {
+        if let url = entry.url.flatMap({ webURL($0.absoluteString) }) {
+            NSWorkspace.shared.open(url)
+        } else {
+            edit(entry)
+        }
+    }
+
     private func archive(_ entry: Entry) {
-        guard inbox.update(entry.id, { $0.status = .archived }), !showStatus else { return }
+        guard inbox.changeStatus([entry.id], to: .archived), !showStatus else { return }
         let remaining = entries.filter { $0.id != entry.id }
         let index = entries.firstIndex { $0.id == entry.id } ?? 0
         selected = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)].id
@@ -48,25 +80,30 @@ struct EntryList: View {
 }
 
 struct CategoryPicker: View {
+    var categories = Category.builtIn
     @Binding var category: Category?
 
     var body: some View {
         Picker("Category", selection: $category) {
             Text("No category").tag(nil as Category?)
-            ForEach(Category.allCases) { Text($0.label).tag(Optional($0)) }
+            ForEach(categories) { Text($0.label).tag(Optional($0)) }
         }
+        .pickerStyle(.menu)
+        .buttonStyle(.borderless)
         .labelsHidden()
         .accessibilityLabel("Category")
     }
 }
 
+@MainActor
 private struct EntryRow: View {
-    @ObservedObject var inbox: Inbox
+    let inbox: Inbox
     let entry: Entry
     let selected: Bool
     let compact: Bool
     let showStatus: Bool
     let filterSource: (String) -> Void
+    let choose: (() -> Void)?
     var edit: () -> Void
 
     private var title: String {
@@ -98,7 +135,14 @@ private struct EntryRow: View {
             } else {
                 Color.clear.frame(width: 25, height: 24).accessibilityHidden(true)
             }
-            if let url = entry.url, webURL(url.absoluteString) != nil {
+            if let choose {
+                Button(action: choose) {
+                    Text(title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.borderless)
+                .help(title)
+                .contextMenu { entryMenu }
+            } else if let url = entry.url, webURL(url.absoluteString) != nil {
                 Button { NSWorkspace.shared.open(url) } label: {
                     Text(title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -110,6 +154,10 @@ private struct EntryRow: View {
                 Text(title).lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .help(title + (entry.note.map { "\n" + $0 } ?? ""))
+            }
+            if entry.pinned {
+                Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary)
+                    .accessibilityLabel("Pinned")
             }
             if let tag = entry.siteTag {
                 Button { filterSource(tag) } label: {
@@ -125,7 +173,7 @@ private struct EntryRow: View {
                 .contextMenu { entryMenu }
             }
             if let category = entry.category {
-                Text(category.label).font(.caption2).foregroundStyle(.secondary)
+                Text(category.label).font(.caption2).foregroundStyle(category.color)
                     .lineLimit(1).fixedSize()
             }
             if showStatus, entry.status == .archived {
@@ -161,12 +209,13 @@ private struct EntryRow: View {
     @ViewBuilder
     private var entryMenu: some View {
         Button("Edit Entry…", action: edit)
+        Button(entry.pinned ? "Unpin" : "Pin") { inbox.update(entry.id) { $0.pinned.toggle() } }
         Picker("Category", selection: Binding(
             get: { entry.category },
             set: { category in inbox.update(entry.id) { $0.category = category } }
         )) {
             Text("No category").tag(nil as Category?)
-            ForEach(Category.allCases) { Text($0.label).tag(Optional($0)) }
+            ForEach(inbox.categories) { Text($0.label).tag(Optional($0)) }
         }
         .pickerStyle(.menu)
         if let url = entry.url, webURL(url.absoluteString) != nil {
@@ -189,7 +238,8 @@ private struct EntryRow: View {
     }
 
     private func setStatus(_ status: EntryStatus) {
-        inbox.update(entry.id) { $0.status = status }
+        if status == .inbox { inbox.snooze(entry.id, until: nil) }
+        else { _ = inbox.changeStatus([entry.id], to: status) }
     }
 
     private func action(_ title: String, icon: String, perform: @escaping () -> Void) -> some View {
@@ -208,6 +258,14 @@ struct InboxFeedback: View {
                 Button("Dismiss") { inbox.error = nil }.buttonStyle(.borderless)
             }
         }
+        if !inbox.archivedForUndo.isEmpty {
+            HStack {
+                Text("Archived \(inbox.archivedForUndo.count)")
+                Spacer()
+                Button("Undo Archive") { inbox.undoArchive() }
+            }
+            .font(.callout)
+        }
         if inbox.deleted != nil {
             HStack {
                 Text("Entry deleted").foregroundStyle(.secondary)
@@ -216,5 +274,23 @@ struct InboxFeedback: View {
             }
             .font(.callout)
         }
+    }
+}
+
+
+struct EntryEmptyView: View {
+    let searching: Bool
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: searching ? "magnifyingglass" : "tray")
+                .font(.system(size: 24, weight: .light))
+                .foregroundStyle(.tint)
+                .accessibilityHidden(true)
+            Text(searching ? "No matches" : "No entries")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

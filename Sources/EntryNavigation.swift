@@ -47,7 +47,7 @@ struct EntryKeyboard: NSViewRepresentable {
     }
 
     static func handle(_ event: NSEvent, entries: [Entry], selected: Binding<UUID?>,
-                       focusList: () -> Void, edit: (Entry) -> Void, archive: (Entry) -> Void) -> Bool {
+                       focusList: () -> Void, edit: (Entry) -> Void, archive: (Entry) -> Void, copy: ((Entry) -> Void)? = nil) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = Int(event.keyCode)
         let currentIndex = entries.firstIndex { $0.id == selected.wrappedValue }
@@ -62,6 +62,10 @@ struct EntryKeyboard: NSViewRepresentable {
         }
         guard let currentIndex else { return false }
         let entry = entries[currentIndex]
+        if modifiers == .command, key == kVK_ANSI_C, let copy {
+            copy(entry)
+            return true
+        }
         if modifiers.isEmpty, [kVK_Return, kVK_ANSI_KeypadEnter].contains(key) {
             if !event.isARepeat { edit(entry) }
             return true
@@ -76,4 +80,10 @@ struct EntryKeyboard: NSViewRepresentable {
         }
         return false
     }
+}
+
+
+func copyEntry(_ entry: Entry) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(entry.url?.absoluteString ?? entry.title, forType: .string)
 }

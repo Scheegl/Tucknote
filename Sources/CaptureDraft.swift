@@ -4,6 +4,7 @@ import SwiftUI
 final class CaptureDraft: ObservableObject {
     @Published var input = ""
     @Published var category: Category?
+    @Published var droppedValues: [String] = []
     @Published private(set) var waitingCount = 0
     private var incoming: [String] = []
 

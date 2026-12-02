@@ -1,20 +1,6 @@
 import Foundation
 import SwiftUI
 
-enum Category: String, CaseIterable, Codable, Identifiable {
-    case read = "Почитать", watch = "Посмотреть", doIt = "Сделать", idea = "Идея"
-    var id: Self { self }
-
-    var label: String {
-        switch self {
-        case .read: return "Read"
-        case .watch: return "Watch"
-        case .doIt: return "Do"
-        case .idea: return "Idea"
-        }
-    }
-}
-
 enum EntryStatus: String, Codable {
     case inbox, completed, archived
 }
@@ -29,13 +15,21 @@ struct Entry: Codable, Identifiable {
     var createdAt = Date()
     var status: EntryStatus = .inbox
     var titleWasEdited = false
+    var pinned = false
+    var snoozedUntil: Date?
+
+    func isSnoozed(at date: Date) -> Bool {
+        status == .inbox && (snoozedUntil.map { $0 > date } ?? false)
+    }
+
+    func isActive(at date: Date) -> Bool { status == .inbox && !isSnoozed(at: date) }
 
     var siteTag: String? { url.flatMap(LinkMetadata.siteTag(for:)) }
 }
 
 extension Entry {
     private enum CodingKeys: String, CodingKey {
-        case id, title, url, category, note, linkDescription, createdAt, status, titleWasEdited
+        case id, title, url, category, note, linkDescription, createdAt, status, titleWasEdited, pinned, snoozedUntil
     }
 
     init(from decoder: Decoder) throws {
@@ -49,6 +43,8 @@ extension Entry {
         createdAt = try fields.decode(Date.self, forKey: .createdAt)
         status = try fields.decode(EntryStatus.self, forKey: .status)
         titleWasEdited = try fields.decodeIfPresent(Bool.self, forKey: .titleWasEdited) ?? false
+        pinned = try fields.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        snoozedUntil = try fields.decodeIfPresent(Date.self, forKey: .snoozedUntil)
     }
 }
 
@@ -60,7 +56,7 @@ func webURL(_ text: String) -> URL? {
 }
 
 enum AddEntryResult {
-    case saved, duplicate(Entry), failed
+    case saved(Entry), duplicate(Entry), failed
 }
 
 private func linkIdentity(_ url: URL) -> String {
@@ -79,11 +75,36 @@ private func linkIdentity(_ url: URL) -> String {
     return components.string ?? url.absoluteString
 }
 
+struct EntryImport {
+    let additions: [Entry]
+    let skipped: Int
+}
+
+struct InboxBackup: Codable {
+    let entries: [Entry]
+    let categories: [Category]
+
+    static func decode(_ data: Data) throws -> InboxBackup {
+        let decoder = JSONDecoder()
+        if let legacy = try? decoder.decode([Entry].self, from: data) {
+            return InboxBackup(entries: legacy, categories: [])
+        }
+        return try decoder.decode(InboxBackup.self, from: data)
+    }
+}
+
 @MainActor
 final class Inbox: ObservableObject {
     @Published private(set) var entries: [Entry] = []
+    @Published private(set) var now = Date()
+    @Published private(set) var customCategories: [Category] = []
+    private var snoozeTimer: Timer?
+    private let preferences: UserDefaults
+    private static let categoriesKey = "customCategories"
+    private(set) var orderedEntries: [Entry] = []
     @Published var error: String?
     @Published private(set) var deleted: Entry?
+    @Published private(set) var archivedForUndo: [UUID: EntryStatus] = [:]
     @Published private(set) var isRefreshingTitles = false
     private var queuedTitles: [UUID: Bool] = [:]
     private var checkedTitles: [UUID: URL] = [:]
@@ -94,10 +115,17 @@ final class Inbox: ObservableObject {
     private var fetchAutomatically: Bool { UserDefaults.standard.object(forKey: Self.automaticTitlesKey) as? Bool ?? true }
     private let store: InboxStore
     private var snapshot: InboxStore.Snapshot?
-    var count: Int { entries.lazy.filter { $0.status == .inbox }.count }
+    var count: Int { entries.lazy.filter { $0.isActive(at: self.now) }.count }
+    var categories: [Category] {
+        let saved = Category.builtIn + customCategories
+        let inferred = Set(entries.compactMap(\.category)).subtracting(saved)
+        return saved + inferred.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+    }
 
     init(file: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Laterfold/inbox.json")) {
+        .appendingPathComponent("Laterfold/inbox.json"), preferences: UserDefaults = .standard) {
+        self.preferences = preferences
+        customCategories = (preferences.stringArray(forKey: Self.categoriesKey) ?? []).map(Category.init(id:))
         store = InboxStore(file: file)
         loadIfNeeded()
     }
@@ -113,8 +141,68 @@ final class Inbox: ObservableObject {
 
     private func apply(_ snapshot: InboxStore.Snapshot) {
         self.snapshot = snapshot
+        orderedEntries = snapshot.entries.sorted(by: Entry.displayOrder)
         entries = snapshot.entries
+        refreshSnoozes()
+    }
+
+    func refreshSnoozes() {
+        let date = Date()
+        now = date
+        snoozeTimer?.invalidate()
+        snoozeTimer = nil
+        if let next = entries.filter({ $0.isSnoozed(at: date) }).compactMap(\.snoozedUntil).min() {
+            snoozeTimer = Timer.scheduledTimer(withTimeInterval: max(0.1, next.timeIntervalSince(date)),
+                                               repeats: false) { [weak self] _ in
+                guard let inbox = self else { return }
+                Task { @MainActor in inbox.refreshSnoozes() }
+            }
+        }
         onChange?()
+    }
+
+    @discardableResult
+    func snooze(_ id: UUID, until date: Date?) -> Bool {
+        guard date.map({ $0 > Date() }) ?? true else { return false }
+        return update(id) { entry in
+            entry.status = .inbox
+            entry.snoozedUntil = date
+        }
+    }
+
+    func snoozeUntilTomorrow(_ id: UUID) {
+        let calendar = Calendar.current
+        guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: Date()),
+              let date = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow) else { return }
+        snooze(id, until: date)
+    }
+
+    func createCategory(_ input: String, hue: Category.Hue) -> Category? {
+        let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 30,
+              !categories.contains(where: { $0.label.caseInsensitiveCompare(name) == .orderedSame }) else {
+            return nil
+        }
+        let category = Category(name: name, hue: hue)
+        mergeCategories([category])
+        return category
+    }
+
+    func moveCategory(_ category: Category, by offset: Int) {
+        guard let index = customCategories.firstIndex(of: category),
+              customCategories.indices.contains(index + offset) else { return }
+        customCategories.swapAt(index, index + offset)
+        saveCategories()
+    }
+
+    private func mergeCategories(_ candidates: [Category]) {
+        var known = Set(Category.builtIn + customCategories)
+        customCategories += candidates.filter { known.insert($0).inserted }
+        saveCategories()
+    }
+
+    private func saveCategories() {
+        preferences.set(customCategories.map(\.id), forKey: Self.categoriesKey)
     }
 
     @discardableResult
@@ -148,7 +236,7 @@ final class Inbox: ObservableObject {
         let entry = Entry(title: title, url: url, category: category)
         guard persist(entries + [entry]) else { return .failed }
         enqueueTitles([entry], manual: false)
-        return .saved
+        return .saved(entry)
     }
 
     @discardableResult
@@ -157,6 +245,75 @@ final class Inbox: ObservableObject {
         var next = entries
         transform(&next[index])
         return persist(next)
+    }
+
+    func categorize(_ ids: Set<UUID>, as category: Category?) -> Bool {
+        persist(entries.map { entry in
+            var next = entry
+            if ids.contains(entry.id) { next.category = category }
+            return next
+        })
+    }
+
+    func changeStatus(_ ids: Set<UUID>, to status: EntryStatus) -> Bool {
+        let changed = entries.filter { ids.contains($0.id) && $0.status != status }
+        guard !changed.isEmpty else { return false }
+        let previous = Dictionary(uniqueKeysWithValues: changed.map { ($0.id, $0.status) })
+        let success = persist(entries.map { entry in
+            var next = entry
+            if previous[entry.id] != nil { next.status = status }
+            return next
+        })
+        if success {
+            archivedForUndo = status == .archived ? previous : archivedForUndo.filter { previous[$0.key] == nil }
+        }
+        return success
+    }
+
+    func undoArchive() {
+        let updated = entries.map { entry in
+            var next = entry
+            if entry.status == .archived, let previous = archivedForUndo[entry.id] { next.status = previous }
+            return next
+        }
+        if persist(updated) { archivedForUndo = [:] }
+    }
+
+    func previewImport(_ candidates: [Entry]) -> EntryImport {
+        var ids = Set(entries.map(\.id))
+        var links = Set(entries.compactMap { $0.url.map(linkIdentity) })
+        let additions = candidates.filter { entry in
+            guard !ids.contains(entry.id) else { return false }
+            if let url = entry.url {
+                guard webURL(url.absoluteString) != nil, links.insert(linkIdentity(url)).inserted else { return false }
+            }
+            ids.insert(entry.id)
+            return true
+        }
+        return EntryImport(additions: additions, skipped: candidates.count - additions.count)
+    }
+
+    func importEntries(_ candidates: [Entry], fetchTitles: Bool = false) -> Bool {
+        loadIfNeeded()
+        let additions = previewImport(candidates).additions
+        guard additions.isEmpty || persist(entries + additions) else { return false }
+        if fetchTitles { enqueueTitles(additions, manual: false) }
+        return true
+    }
+
+    func importBackup(_ backup: InboxBackup) -> Bool {
+        guard importEntries(backup.entries) else { return false }
+        mergeCategories(backup.categories)
+        return true
+    }
+
+    func exportBackup(to destination: URL) throws {
+        if destination.resolvingSymlinksInPath().standardizedFileURL == store.file.resolvingSymlinksInPath().standardizedFileURL {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        let current = try store.read()
+        try JSONEncoder().encode(InboxBackup(entries: current.entries, categories: customCategories))
+            .write(to: destination, options: .atomic)
     }
 
     func edit(_ draft: Entry, originalTitle: String) -> Bool {
@@ -186,7 +343,7 @@ final class Inbox: ObservableObject {
     }
 
     func refreshVisibleLinkTitles() {
-        enqueueTitles(entries.filter { $0.status == .inbox }, manual: false)
+        enqueueTitles(entries.filter { $0.isActive(at: now) }, manual: false)
     }
 
     func refreshLinkTitles() {
@@ -197,6 +354,11 @@ final class Inbox: ObservableObject {
         guard let current = entries.first(where: { $0.id == entry.id }),
               persist(entries.filter { $0.id != entry.id }) else { return }
         deleted = current
+    }
+
+    func undoCapture(_ id: UUID) -> Bool {
+        guard entries.contains(where: { $0.id == id }) else { return true }
+        return persist(entries.filter { $0.id != id })
     }
 
     func undoDelete() {
@@ -213,9 +375,9 @@ final class Inbox: ObservableObject {
 
     private func enqueueTitles(_ candidates: [Entry], manual: Bool) {
         for entry in candidates {
+            if !manual, let url = entry.url, checkedTitles[entry.id] == url { continue }
             guard let url = titleURL(for: entry) else { continue }
             let youtube = LinkMetadata.canonicalYouTubeURL(for: url) != nil
-            if !manual && checkedTitles[entry.id] == url { continue }
             guard manual || fetchAutomatically || youtube else { continue }
             queuedTitles[entry.id] = manual || queuedTitles[entry.id] == true
         }
