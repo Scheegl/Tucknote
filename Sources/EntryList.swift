@@ -11,16 +11,32 @@ struct EntryList: View {
     let focusList: () -> Void
     let edit: (Entry) -> Void
     let filterSource: (String) -> Void
+    var searchActions = false
+    var bulkSelection: Binding<Set<UUID>>? = nil
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(entries) { entry in
-                        EntryRow(inbox: inbox, entry: entry, selected: selected == entry.id,
+                        HStack(spacing: 4) {
+                            if let bulkSelection {
+                                Toggle("Select \(entry.title)", isOn: Binding(
+                                    get: { bulkSelection.wrappedValue.contains(entry.id) },
+                                    set: { enabled in
+                                        if enabled { bulkSelection.wrappedValue.insert(entry.id) }
+                                        else { bulkSelection.wrappedValue.remove(entry.id) }
+                                    }
+                                ))
+                                .toggleStyle(.checkbox)
+                                .labelsHidden()
+                                .accessibilityLabel("Select \(entry.title)")
+                            }
+                            EntryRow(inbox: inbox, entry: entry, selected: selected == entry.id,
                                  compact: compact, showStatus: showStatus, filterSource: filterSource,
                                  edit: { edit(entry) })
-                            .id(entry.id)
+                        }
+                        .id(entry.id)
                         Divider()
                     }
                 }
@@ -32,15 +48,24 @@ struct EntryList: View {
             EntryKeyboard { event in
                 guard keyboardEnabled else { return false }
                 return EntryKeyboard.handle(event, entries: entries, selected: $selected,
-                    focusList: focusList, edit: edit, archive: archive)
+                    focusList: focusList, edit: searchActions ? openSearchEntry : edit,
+                    archive: archive, copy: searchActions ? copyEntry : nil)
             }
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
         }
     }
 
+    private func openSearchEntry(_ entry: Entry) {
+        if let url = entry.url.flatMap({ webURL($0.absoluteString) }) {
+            NSWorkspace.shared.open(url)
+        } else {
+            edit(entry)
+        }
+    }
+
     private func archive(_ entry: Entry) {
-        guard inbox.update(entry.id, { $0.status = .archived }), !showStatus else { return }
+        guard inbox.changeStatus([entry.id], to: .archived), !showStatus else { return }
         let remaining = entries.filter { $0.id != entry.id }
         let index = entries.firstIndex { $0.id == entry.id } ?? 0
         selected = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)].id
@@ -111,6 +136,10 @@ private struct EntryRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .help(title + (entry.note.map { "\n" + $0 } ?? ""))
             }
+            if entry.pinned {
+                Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary)
+                    .accessibilityLabel("Pinned")
+            }
             if let tag = entry.siteTag {
                 Button { filterSource(tag) } label: {
                     Text(tag).font(.caption2.weight(.medium)).lineLimit(1)
@@ -161,6 +190,7 @@ private struct EntryRow: View {
     @ViewBuilder
     private var entryMenu: some View {
         Button("Edit Entry…", action: edit)
+        Button(entry.pinned ? "Unpin" : "Pin") { inbox.update(entry.id) { $0.pinned.toggle() } }
         Picker("Category", selection: Binding(
             get: { entry.category },
             set: { category in inbox.update(entry.id) { $0.category = category } }
@@ -189,7 +219,7 @@ private struct EntryRow: View {
     }
 
     private func setStatus(_ status: EntryStatus) {
-        inbox.update(entry.id) { $0.status = status }
+        _ = inbox.changeStatus([entry.id], to: status)
     }
 
     private func action(_ title: String, icon: String, perform: @escaping () -> Void) -> some View {
@@ -207,6 +237,14 @@ struct InboxFeedback: View {
                 Text(error).font(.caption).textSelection(.enabled)
                 Button("Dismiss") { inbox.error = nil }.buttonStyle(.borderless)
             }
+        }
+        if !inbox.archivedForUndo.isEmpty {
+            HStack {
+                Text("Archived \(inbox.archivedForUndo.count)")
+                Spacer()
+                Button("Undo Archive") { inbox.undoArchive() }
+            }
+            .font(.callout)
         }
         if inbox.deleted != nil {
             HStack {

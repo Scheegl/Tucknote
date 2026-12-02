@@ -43,10 +43,37 @@ enum InboxChecks {
             preconditionFailure("An archived YouTube link was saved twice")
         }
         precondition(original.id == stored.id && duplicates.entries.count == 1)
+        try checkOrganization(root)
         try checkStorage(root)
         checkCapture()
         try checkUpdates()
         print("Tucknote checks passed")
+    }
+
+    @MainActor
+    private static func checkOrganization(_ root: URL) throws {
+        let inbox = Inbox(file: root.appendingPathComponent("Organization/inbox.json"))
+        let old = Entry(title: "Reading list", createdAt: Date(timeIntervalSince1970: 1))
+        let pinned = Entry(title: "Reference", note: "Swift tools",
+                           createdAt: Date(timeIntervalSince1970: 2), status: .completed, pinned: true)
+        precondition(inbox.importEntries([old, pinned]))
+        precondition(inbox.entries.sorted(by: Entry.displayOrder).map(\.id) == [pinned.id, old.id])
+        precondition(pinned.matches(["swift", "reference"]) && SearchScope.pinned.includes(pinned))
+        let ids: Set<UUID> = [old.id, pinned.id]
+        precondition(inbox.categorize(ids, as: .read))
+        precondition(inbox.changeStatus(ids, to: .archived))
+        precondition(inbox.entries.allSatisfy { $0.status == .archived && $0.category == .read })
+        inbox.undoArchive()
+        precondition(inbox.entries.map(\.status) == [.inbox, .completed])
+        let backup = root.appendingPathComponent("export.json")
+        try inbox.exportBackup(to: backup)
+        let exported = try JSONDecoder().decode([Entry].self, from: Data(contentsOf: backup))
+        let preview = inbox.previewImport(exported)
+        precondition(preview.additions.isEmpty && preview.skipped == 2)
+        let link = Entry(title: "Article", url: URL(string: "https://example.org/article"))
+        let duplicate = Entry(title: "Same article", url: URL(string: "https://example.org/article?utm_source=clipboard"))
+        let links = inbox.previewImport([link, duplicate])
+        precondition(links.additions.map(\.id) == [link.id] && links.skipped == 1)
     }
 
     @MainActor

@@ -94,6 +94,13 @@ Both options stage a draft for review. Press **Add** or **Return** to save it. I
 | **Return** on a selected row | Open its editor |
 | **Command + Shift + A** | Archive the selected active entry |
 
+## Search and organize
+
+- Press **Command + F** in quick capture to search across sections. Use the scope tabs to narrow results. Select a row with the arrow keys, press **Return** to open its link or edit a note, and use **Command + C** to copy it. Click **Close Search** to return to your draft.
+- Use **Pin** from an entry’s menu to keep it above unpinned entries. In the full Inbox, **Uncategorized** shows active items without a category. Click **Select** to categorize, complete, or archive several entries at once. **Undo Archive** restores the previous statuses.
+- Click **Paste Link List** in quick capture to preview multiple clipboard URLs together. If a link is already saved, you can open the original or move it back into Inbox.
+- Use **Backup → Export Backup** in the full Inbox to save your entries as JSON. **Import Backup** previews how many entries will be added or skipped before merging them into the current library.
+
 ## Privacy and storage
 
 Entries stay on your Mac in `~/Library/Application Support/Laterfold/inbox.json`. Tucknote retains the original storage path so earlier installs can open the same inbox. Plain-text capture, search, and categories work offline.

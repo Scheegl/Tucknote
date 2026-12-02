@@ -29,13 +29,14 @@ struct Entry: Codable, Identifiable {
     var createdAt = Date()
     var status: EntryStatus = .inbox
     var titleWasEdited = false
+    var pinned = false
 
     var siteTag: String? { url.flatMap(LinkMetadata.siteTag(for:)) }
 }
 
 extension Entry {
     private enum CodingKeys: String, CodingKey {
-        case id, title, url, category, note, linkDescription, createdAt, status, titleWasEdited
+        case id, title, url, category, note, linkDescription, createdAt, status, titleWasEdited, pinned
     }
 
     init(from decoder: Decoder) throws {
@@ -49,6 +50,7 @@ extension Entry {
         createdAt = try fields.decode(Date.self, forKey: .createdAt)
         status = try fields.decode(EntryStatus.self, forKey: .status)
         titleWasEdited = try fields.decodeIfPresent(Bool.self, forKey: .titleWasEdited) ?? false
+        pinned = try fields.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
     }
 }
 
@@ -79,11 +81,17 @@ private func linkIdentity(_ url: URL) -> String {
     return components.string ?? url.absoluteString
 }
 
+struct EntryImport {
+    let additions: [Entry]
+    let skipped: Int
+}
+
 @MainActor
 final class Inbox: ObservableObject {
     @Published private(set) var entries: [Entry] = []
     @Published var error: String?
     @Published private(set) var deleted: Entry?
+    @Published private(set) var archivedForUndo: [UUID: EntryStatus] = [:]
     @Published private(set) var isRefreshingTitles = false
     private var queuedTitles: [UUID: Bool] = [:]
     private var checkedTitles: [UUID: URL] = [:]
@@ -157,6 +165,68 @@ final class Inbox: ObservableObject {
         var next = entries
         transform(&next[index])
         return persist(next)
+    }
+
+    func categorize(_ ids: Set<UUID>, as category: Category?) -> Bool {
+        persist(entries.map { entry in
+            var next = entry
+            if ids.contains(entry.id) { next.category = category }
+            return next
+        })
+    }
+
+    func changeStatus(_ ids: Set<UUID>, to status: EntryStatus) -> Bool {
+        let changed = entries.filter { ids.contains($0.id) && $0.status != status }
+        guard !changed.isEmpty else { return false }
+        let previous = Dictionary(uniqueKeysWithValues: changed.map { ($0.id, $0.status) })
+        let success = persist(entries.map { entry in
+            var next = entry
+            if previous[entry.id] != nil { next.status = status }
+            return next
+        })
+        if success {
+            archivedForUndo = status == .archived ? previous : archivedForUndo.filter { previous[$0.key] == nil }
+        }
+        return success
+    }
+
+    func undoArchive() {
+        let updated = entries.map { entry in
+            var next = entry
+            if entry.status == .archived, let previous = archivedForUndo[entry.id] { next.status = previous }
+            return next
+        }
+        if persist(updated) { archivedForUndo = [:] }
+    }
+
+    func previewImport(_ candidates: [Entry]) -> EntryImport {
+        var ids = Set(entries.map(\.id))
+        var links = Set(entries.compactMap { $0.url.map(linkIdentity) })
+        let additions = candidates.filter { entry in
+            guard !ids.contains(entry.id) else { return false }
+            if let url = entry.url {
+                guard webURL(url.absoluteString) != nil, links.insert(linkIdentity(url)).inserted else { return false }
+            }
+            ids.insert(entry.id)
+            return true
+        }
+        return EntryImport(additions: additions, skipped: candidates.count - additions.count)
+    }
+
+    func importEntries(_ candidates: [Entry], fetchTitles: Bool = false) -> Bool {
+        loadIfNeeded()
+        let additions = previewImport(candidates).additions
+        guard additions.isEmpty || persist(entries + additions) else { return false }
+        if fetchTitles { enqueueTitles(additions, manual: false) }
+        return true
+    }
+
+    func exportBackup(to destination: URL) throws {
+        if destination.resolvingSymlinksInPath().standardizedFileURL == store.file.resolvingSymlinksInPath().standardizedFileURL {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        let current = try store.read()
+        try JSONEncoder().encode(current.entries).write(to: destination, options: .atomic)
     }
 
     func edit(_ draft: Entry, originalTitle: String) -> Bool {
