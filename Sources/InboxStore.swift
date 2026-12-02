@@ -26,16 +26,24 @@ struct InboxStore {
     private let manager = FileManager.default
 
     func read() throws -> Snapshot {
+        try decode(readBytes())
+    }
+
+    private func readBytes() throws -> Data? {
         do {
             let attributes = try manager.attributesOfItem(atPath: file.path)
             guard attributes[.type] as? FileAttributeType == .typeRegular else { throw Failure.invalidFile }
-            let data = try Data(contentsOf: file)
-            let entries = try JSONDecoder().decode([Entry].self, from: data)
-            guard Set(entries.map(\.id)).count == entries.count else { throw Failure.invalidEntries }
-            return Snapshot(entries: entries, revision: SHA256.hash(data: data))
+            return try Data(contentsOf: file)
         } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
-            return Snapshot(entries: [], revision: nil)
+            return nil
         }
+    }
+
+    private func decode(_ data: Data?) throws -> Snapshot {
+        guard let data else { return Snapshot(entries: [], revision: nil) }
+        let entries = try JSONDecoder().decode([Entry].self, from: data)
+        guard Set(entries.map(\.id)).count == entries.count else { throw Failure.invalidEntries }
+        return Snapshot(entries: entries, revision: SHA256.hash(data: data))
     }
 
     func write(_ entries: [Entry], replacing revision: SHA256.Digest?) throws -> Snapshot {
@@ -57,8 +65,10 @@ struct InboxStore {
         guard info.st_mode & S_IFMT == S_IFREG else { throw Failure.invalidFile }
         guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { throw posixError() }
 
-        let current = try read()
-        guard current.revision == revision else { throw Failure.changed(current) }
+        let current = try readBytes()
+        guard current.map({ SHA256.hash(data: $0) }) == revision else {
+            throw Failure.changed(try decode(current))
+        }
         let data = try JSONEncoder().encode(entries)
         try data.write(to: file, options: .atomic)
         return Snapshot(entries: entries, revision: SHA256.hash(data: data))

@@ -60,10 +60,12 @@ struct PreferencesView: View {
                 BrandMark()
                 Text("Settings").font(.system(.title2, design: .rounded, weight: .semibold))
             }
-            Picker("Appearance", selection: $preferences.appearance) {
-                ForEach(Appearance.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            HStack {
+                Text("Appearance")
+                Spacer()
+                TucknoteChoices(choices: Appearance.allCases, selection: $preferences.appearance) { $0.rawValue }
+                    .accessibilityLabel("Appearance")
             }
-            .pickerStyle(.segmented)
             Toggle("Open at login", isOn: Binding(
                 get: { preferences.loginStatus == .enabled || preferences.loginStatus == .requiresApproval },
                 set: { preferences.setLogin($0) }
@@ -80,7 +82,7 @@ struct PreferencesView: View {
             Divider()
             Text(preferences.hotkeyAvailable ? "Quick capture: Control + Option + Space" :
                     "Shortcut unavailable. Use the menu bar icon.")
-            Text("Paste with Command + V or Control + V.")
+            Text("While dragging a link, press the shortcut to show a drop target.\nPaste with Command + V or Control + V.")
                 .font(.callout).foregroundStyle(.secondary)
             Text("Select with Up or Down. Return edits. Command + Shift + A archives.")
                 .font(.callout).foregroundStyle(.secondary)

@@ -19,7 +19,11 @@ final class Hotkey {
                 return OSStatus(eventNotHandledErr)
             }
             let hotkey = Unmanaged<Hotkey>.fromOpaque(context).takeUnretainedValue()
-            Task { @MainActor in hotkey.action() }
+            if #available(macOS 14, *) {
+                MainActor.assumeIsolated { hotkey.action() }
+            } else {
+                Task { @MainActor in hotkey.action() }
+            }
             return noErr
         }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), &handler)
         guard result == noErr else { return nil }

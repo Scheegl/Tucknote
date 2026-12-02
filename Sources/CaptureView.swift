@@ -8,22 +8,27 @@ struct CaptureView: View {
     var openInbox: () -> Void
     var navigate: (InboxDestination) -> Void
     var openSettings: () -> Void
+    var setKeepOpen: (Bool) -> Void
+    @State private var keepOpen = false
     @FocusState private var focused: Bool
     @State private var editing: Entry?
     @State private var selected: UUID?
     @State private var duplicate: Entry?
+    @State private var duplicateFromDraft = false
     @State private var searching = false
     @State private var query = ""
     @State private var scope: SearchScope = .all
     @State private var batch: [Entry] = []
     @State private var pasteMessage: String?
+    @State private var dropActive = false
+    @State private var lastSaved: Entry?
     @FocusState private var searchFocused: Bool
 
     private var entries: [Entry] {
         let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
-        return inbox.entries.filter { entry in
-            searching ? scope.includes(entry) && entry.matches(words) : entry.status == .inbox
-        }.sorted(by: Entry.displayOrder)
+        return inbox.orderedEntries.filter { entry in
+            searching ? scope.includes(entry, at: inbox.now) && entry.matches(words) : entry.isActive(at: inbox.now)
+        }
     }
 
     var body: some View {
@@ -36,6 +41,16 @@ struct CaptureView: View {
         }
         .frame(width: 420, height: 430)
         .modifier(TucknoteSurface())
+        .onAppear(perform: receiveShortcutDrop)
+        .onChange(of: draft.droppedValues) { _ in receiveShortcutDrop() }
+    }
+
+    private func receiveShortcutDrop() {
+        let values = draft.droppedValues
+        guard !values.isEmpty else { return }
+        draft.droppedValues = []
+        if searching { setSearch(false) }
+        receiveDrop(values)
     }
 
     private var capture: some View {
@@ -49,36 +64,69 @@ struct CaptureView: View {
                 } label: {
                     Image(systemName: searching ? "xmark.circle" : "magnifyingglass")
                 }
-                .buttonStyle(.borderless)
                 .help(searching ? "Close Search" : "Search (⌘F)")
                 .accessibilityLabel(searching ? "Close Search" : "Search")
                 if !searching {
                     Button(action: pasteLinks) { Image(systemName: "list.bullet.clipboard") }
-                        .buttonStyle(.borderless).help("Paste Link List").accessibilityLabel("Paste Link List")
+                        .help("Paste Link List").accessibilityLabel("Paste Link List")
                 }
                 Button(action: openSettings) { Image(systemName: "gearshape") }
-                    .buttonStyle(.borderless).help("Settings")
+                    .help("Settings").accessibilityLabel("Settings")
             }
             if searching {
                 TextField("Search all entries", text: $query)
                     .focused($searchFocused)
+                    .modifier(TucknoteField(icon: "magnifyingglass"))
                     .onAppear {
                         DispatchQueue.main.async { if searching { searchFocused = true } }
                     }
                     .onChange(of: query) { _ in selected = nil }
-                Picker("Scope", selection: $scope) {
-                    ForEach(SearchScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
+                TucknoteChoices(choices: SearchScope.allCases, selection: $scope) { $0.rawValue }
+                .accessibilityLabel("Search Scope")
                 .onChange(of: scope) { _ in selected = nil }
             } else {
                 captureInput
+                HStack(spacing: 8) {
+                    CaptureDropLabel(active: dropActive, hint: keepOpen ? "Drag a browser link here" : "Drop a link or text")
+                        .onDrop(of: DroppedCapture.types, isTargeted: $dropActive) { providers in
+                            DroppedCapture.receive(providers) { receiveDrop($0) }
+                        }
+                    Button {
+                        keepOpen.toggle()
+                        setKeepOpen(keepOpen)
+                    } label: {
+                        Label(keepOpen ? "Unpin Window" : "Keep Open", systemImage: keepOpen ? "pin.fill" : "pin")
+                            .fixedSize()
+                    }
+                    .buttonStyle(TucknoteFlatButton(emphasized: keepOpen))
+                    .help("Keep this window visible while you drag a link from another app")
+                }
+                if let lastSaved {
+                    HStack {
+                        Label("Saved · \(inbox.entries.first(where: { $0.id == lastSaved.id })?.title ?? lastSaved.title)",
+                              systemImage: "checkmark.circle.fill")
+                            .lineLimit(1)
+                            .foregroundStyle(.tint)
+                        Spacer()
+                        Button("Undo") {
+                            if inbox.undoCapture(lastSaved.id) {
+                                if draft.input.isEmpty {
+                                    draft.input = lastSaved.url?.absoluteString ?? lastSaved.title
+                                    draft.category = lastSaved.category
+                                }
+                                self.lastSaved = nil
+                            }
+                        }
+                    }
+                    .font(.callout)
+                    .padding(7)
+                    .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
+                }
             }
             Divider()
             let visible = entries
             if visible.isEmpty {
-                Text(searching ? "No matches" : "Your inbox is empty").foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                EntryEmptyView(searching: searching)
             } else {
                 EntryList(inbox: inbox, entries: visible, selected: $selected, compact: true,
                           showStatus: searching, keyboardEnabled: true,
@@ -87,9 +135,9 @@ struct CaptureView: View {
             }
             InboxFeedback(inbox: inbox)
             HStack {
-                Button("Open Inbox", action: openInbox)
+                Button("Open Inbox", action: openInbox).buttonStyle(TucknoteFlatButton())
                 Spacer()
-                Button("Quit Tucknote") { NSApp.terminate(nil) }.buttonStyle(.borderless)
+                Button("Quit Tucknote") { NSApp.terminate(nil) }
             }
         }
         .padding(18)
@@ -107,6 +155,13 @@ struct CaptureView: View {
                 return false
             }
             .frame(width: 0, height: 0)
+        }
+        .task(id: lastSaved?.id) {
+            guard lastSaved != nil else { return }
+            do {
+                try await Task.sleep(nanoseconds: 8_000_000_000)
+                lastSaved = nil
+            } catch {}
         }
         .onChange(of: focused) { if $0 { selected = nil } }
         .onChange(of: searchFocused) { if $0 { selected = nil } }
@@ -126,11 +181,12 @@ struct CaptureView: View {
                         DispatchQueue.main.async { if !searching { focused = true } }
                     }
                     .onSubmit(add)
+                    .modifier(TucknoteField())
                 Button("Add", action: add)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(TucknoteFlatButton(emphasized: true))
                     .disabled(draft.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            CategoryPicker(category: $draft.category)
+            CategoryPicker(categories: inbox.categories, category: $draft.category)
                 .frame(maxWidth: 200)
             if draft.waitingCount > 0 {
                 HStack {
@@ -151,16 +207,18 @@ struct CaptureView: View {
                         if let url = original.url.flatMap({ webURL($0.absoluteString) }) {
                             Button("Open Original") { NSWorkspace.shared.open(url) }
                         }
-                        if original.status != .inbox {
+                        if !original.isActive(at: inbox.now) {
                             Button("Move to Inbox") {
-                                if inbox.changeStatus([original.id], to: .inbox) {
-                                    draft.clearAndAdvance()
+                                if inbox.snooze(original.id, until: nil) {
+                                    if duplicateFromDraft { draft.clearAndAdvance() }
+                                    self.duplicate = nil
                                     focused = true
                                 }
                             }
                         }
                         Button("Show Entry") {
-                            draft.clearAndAdvance()
+                            if duplicateFromDraft { draft.clearAndAdvance() }
+                            self.duplicate = nil
                             navigate(.entry(original.id))
                         }
                     }
@@ -173,7 +231,7 @@ struct CaptureView: View {
                     Text("\(preview.additions.count) to add · \(preview.skipped) skipped")
                     Spacer()
                     Button("Cancel") { batch = [] }
-                    Button("Add Links") {
+                    Button("Add Items") {
                         if inbox.importEntries(batch, fetchTitles: true) { batch = [] }
                     }
                     .disabled(preview.additions.isEmpty)
@@ -206,15 +264,50 @@ struct CaptureView: View {
         pasteMessage = batch.isEmpty ? "No HTTP or HTTPS links found on the clipboard." : nil
     }
 
+    private func receiveDrop(_ values: [String]) {
+        if values.count == 1, let value = values.first {
+            switch inbox.add(value, category: draft.category) {
+            case .saved(let entry):
+                lastSaved = entry
+            case .duplicate(let entry):
+                duplicateFromDraft = false
+                duplicate = entry
+            case .failed:
+                break
+            }
+        } else {
+            pasteMessage = nil
+            batch = values.map { Entry(title: $0, url: webURL($0), category: draft.category) }
+        }
+    }
+
     private func add() {
         switch inbox.add(draft.input, category: draft.category) {
-        case .saved:
+        case .saved(let entry):
+            lastSaved = entry
             draft.clearAndAdvance()
             focused = true
         case .duplicate(let existing):
+            duplicateFromDraft = true
             duplicate = existing
         case .failed:
             break
         }
+    }
+}
+
+struct ShortcutDropTarget: View {
+    let deliver: @MainActor ([String]) -> Void
+    @State private var active = false
+
+    var body: some View {
+        CaptureDropLabel(active: active, hint: "Drop to save in Tucknote")
+            .padding(10)
+            .frame(width: 290, height: 72)
+            .modifier(TucknoteSurface())
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .onDrop(of: DroppedCapture.types, isTargeted: $active) { providers in
+                DroppedCapture.receive(providers, deliver: deliver)
+            }
     }
 }

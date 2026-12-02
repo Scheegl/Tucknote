@@ -4,9 +4,10 @@
 
 <h1 align="center">Tucknote</h1>
 
-<p align="center">A little menu bar inbox for links, notes, and tasks.</p>
+<p align="center">Save links, notes, and tasks to a local macOS inbox. Drop a link right where you’re working.</p>
 
 <p align="center">
+  <a href="#save-a-link-mid-drag">Quick demo</a> ·
   <a href="#install">Install</a> ·
   <a href="#what-you-can-do">Features</a> ·
   <a href="#keyboard-shortcuts">Shortcuts</a> ·
@@ -20,20 +21,32 @@
   <a href="https://github.com/Scheegl/tucknote/actions/workflows/check.yml"><img src="https://github.com/Scheegl/tucknote/actions/workflows/check.yml/badge.svg?branch=main" alt="Build and test status"></a>
 </p>
 
+## Save a link mid-drag
+
+1. Start dragging a link in your browser.
+2. While holding the mouse button, press **⌃⌥Space** (**Control + Option + Space**).
+3. Move the link onto **Drop to save in Tucknote** near the pointer and release.
+
 <p align="center">
-  <img src="docs/images/quick-capture.png" width="420" alt="Dark-mode quick capture with a thought field and five entries, including articles, a YouTube video, and notes">
+  <img src="docs/images/drag-capture.png" width="290" alt="Tucknote’s floating drop target reads Drop to save in Tucknote">
+</p>
+
+The same shortcut opens quick capture when pressed on its own. Type or paste a link, note, or task, then press **Return** to save.
+
+<p align="center">
+  <img src="docs/images/quick-capture.png" width="420" alt="Tucknote quick capture in dark mode with a link drop area, Keep Open, and a compact list of saved entries">
 </p>
 
 ## What you can do
 
-- **Capture in seconds.** Click the pocket in the menu bar or press **Control + Option + Space**. Type or paste, then press **Return**.
-- **Find what you saved.** Search the full Inbox, including **Completed** and **Archive**. Click a source tag such as `youtube` to filter entries from that site.
-- **Keep links readable.** Tucknote labels links by source, can fetch titles over HTTPS, and points you to the original if you save the same YouTube video through a different link.
-- **Clear your inbox.** Click the circle to complete an entry. Right-click a row or use **…** to edit it, change its category, copy its link, or archive it.
-- **Make it yours.** Choose **System**, **Light**, or **Dark** appearance. Settings also controls the menu bar count and launch at login.
+- **Review what you saved.** Work through entries one at a time with **Review Inbox**. Complete, archive, or snooze an item until tomorrow, the weekend, or a date you choose.
+- **Organize your way.** Create color-coded categories, pin entries, and inspect a link’s title, description, and notes in the details panel.
+- **Find anything fast.** Search across Inbox, Completed, and Archive. Click a source tag to filter by site, or press **⌘K** in the main window to jump to a command or entry.
+- **Keep links readable.** Tucknote adds site tags and can fetch page titles. It recognizes the same YouTube video across common link formats and points you to the existing entry.
+- **Choose your appearance.** The flat interface follows macOS appearance by default. Choose **Light** or **Dark** in Settings.
 
 <p align="center">
-  <img src="docs/images/inbox.png" width="820" alt="Light-mode full Inbox with category sidebar, global search, and entries with source tags and actions">
+  <img src="docs/images/inbox.png" width="960" alt="Tucknote Inbox in light mode with a category sidebar, global search, a saved links list, and a details panel">
 </p>
 
 ## Install
@@ -42,7 +55,7 @@
 
 | Option | Status | What to do |
 | --- | --- | --- |
-| **Ready-to-run app** | First notarized download pending | Once listed under **Assets** on [Releases](https://github.com/Scheegl/tucknote/releases), download the app ZIP, unzip it, and drag `Tucknote.app` into **Applications**. |
+| **Ready-to-run app** | Awaiting a notarized build | Once listed under **Assets** on [Releases](https://github.com/Scheegl/tucknote/releases), download the app ZIP, unzip it, and drag `Tucknote.app` into **Applications**. |
 | **Source ZIP** | Available now | Click **Code → Download ZIP**, unzip the source, and follow the build steps below. |
 | **Git clone** | Available now | Clone the repository using the commands below. This is the easiest path for contributors and for pulling future updates. |
 
@@ -87,7 +100,7 @@ Both options stage a draft for review. Press **Add** or **Return** to save it. I
 
 | Shortcut | Action |
 | --- | --- |
-| **Control + Option + Space** | Open quick capture from another app |
+| **Control + Option + Space** | Open quick capture, or reveal the drop target while dragging |
 | **Command + V** or **Control + V** | Paste into an input field |
 | **Return** in quick capture | Save the draft |
 | **Up / Down** | Select a row |
@@ -100,6 +113,14 @@ Both options stage a draft for review. Press **Add** or **Return** to save it. I
 - Use **Pin** from an entry’s menu to keep it above unpinned entries. In the full Inbox, **Uncategorized** shows active items without a category. Click **Select** to categorize, complete, or archive several entries at once. **Undo Archive** restores the previous statuses.
 - Click **Paste Link List** in quick capture to preview multiple clipboard URLs together. If a link is already saved, you can open the original or move it back into Inbox.
 - Use **Backup → Export Backup** in the full Inbox to save your entries as JSON. **Import Backup** previews how many entries will be added or skipped before merging them into the current library.
+
+## Review and capture
+
+- Select an entry in the main window to see its full title, description, note, category, and actions. Use **Review Inbox** to work through active entries one by one. **Next** skips an entry for the current review.
+- Use **Snooze** to move an entry out of the active Inbox until tomorrow, the weekend, or a date you choose. It returns automatically. Use **Snoozed** to bring it back early.
+- Use **New Category** in the sidebar to choose a name and a color. Right-click a custom category to reorder it. Backups include custom categories.
+- Press **Command + K** in the main window to search for commands or entries. In the main window, drag a link or selected text from your browser to the dashed area under the list.
+- In quick capture, click **Keep Open** before switching to your browser, then drag the link to the dashed area. Click **Unpin Window** to restore normal dismissal. Quick capture offers **Undo** after saving one entry and shows a preview for batches.
 
 ## Privacy and storage
 

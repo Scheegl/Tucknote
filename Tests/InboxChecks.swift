@@ -44,6 +44,8 @@ enum InboxChecks {
         }
         precondition(original.id == stored.id && duplicates.entries.count == 1)
         try checkOrganization(root)
+        try checkSnoozeAndCategories(root)
+        await checkDrop()
         try checkStorage(root)
         checkCapture()
         try checkUpdates()
@@ -67,13 +69,51 @@ enum InboxChecks {
         precondition(inbox.entries.map(\.status) == [.inbox, .completed])
         let backup = root.appendingPathComponent("export.json")
         try inbox.exportBackup(to: backup)
-        let exported = try JSONDecoder().decode([Entry].self, from: Data(contentsOf: backup))
+        let exported = try InboxBackup.decode(Data(contentsOf: backup)).entries
         let preview = inbox.previewImport(exported)
         precondition(preview.additions.isEmpty && preview.skipped == 2)
         let link = Entry(title: "Article", url: URL(string: "https://example.org/article"))
         let duplicate = Entry(title: "Same article", url: URL(string: "https://example.org/article?utm_source=clipboard"))
         let links = inbox.previewImport([link, duplicate])
         precondition(links.additions.map(\.id) == [link.id] && links.skipped == 1)
+    }
+
+    @MainActor
+    private static func checkDrop() async {
+        let payload = "https://example.org/one\nhttps://example.org/two"
+        let provider = NSItemProvider(object: payload as NSString)
+        let delivered: [String] = await withCheckedContinuation { continuation in
+            precondition(DroppedCapture.receive([provider]) { continuation.resume(returning: $0) })
+        }
+        precondition(delivered == ["https://example.org/one", "https://example.org/two"])
+    }
+
+    @MainActor
+    private static func checkSnoozeAndCategories(_ root: URL) throws {
+        let suite = "TucknoteChecks.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let inbox = Inbox(file: root.appendingPathComponent("Snooze/inbox.json"), preferences: defaults)
+        let category = inbox.createCategory("Research", hue: .purple)!
+        precondition(inbox.createCategory("research", hue: .green) == nil)
+        guard case .saved(let entry) = inbox.add("Read later", category: category) else {
+            preconditionFailure("Could not save an entry with a custom category")
+        }
+        let date = Date().addingTimeInterval(3600)
+        precondition(inbox.snooze(entry.id, until: date))
+        precondition(inbox.count == 0 && inbox.entries[0].isSnoozed(at: Date()))
+        precondition(inbox.entries[0].isActive(at: date))
+        precondition(inbox.snooze(entry.id, until: nil))
+        precondition(inbox.count == 1 && inbox.entries[0].category == category)
+        let emptyCategory = inbox.createCategory("Empty Category", hue: .blue)!
+        let export = root.appendingPathComponent("category-export.json")
+        try inbox.exportBackup(to: export)
+        let backup = try InboxBackup.decode(Data(contentsOf: export))
+        precondition(backup.categories.contains(emptyCategory))
+        let legacy = try JSONEncoder().encode([Entry(title: "Old backup", category: .read)])
+        let restored = try InboxBackup.decode(legacy)
+        precondition(restored.categories.isEmpty && restored.entries[0].category == .read)
+        precondition(inbox.undoCapture(entry.id) && inbox.count == 0)
     }
 
     @MainActor

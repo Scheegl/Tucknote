@@ -22,6 +22,7 @@ struct AboutTucknote: View {
             Divider()
             HStack {
                 Button("Check for Updates…", action: startCheck)
+                    .buttonStyle(TucknoteFlatButton(emphasized: true))
                     .disabled(check != nil || AppVersion.display == nil)
                 if check != nil {
                     ProgressView().controlSize(.small).accessibilityLabel("Checking for updates")

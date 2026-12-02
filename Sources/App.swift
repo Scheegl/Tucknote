@@ -28,6 +28,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
     private var settingsWindow: NSWindow?
     private var aboutWindow: NSWindow?
     private var hotkey: Hotkey?
+    private var dragTarget: NSPanel?
+    private var dragTargetTimer: Timer?
     private var pasteMonitor: Any?
     private let navigation = InboxNavigation()
     private let draft = CaptureDraft()
@@ -69,7 +71,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
         inbox.onChange = { [weak self] in self?.updateCounter() }
         preferences.onChange = { [weak self] in self?.applyPreferences() }
         applyPreferences()
-        hotkey = Hotkey { [weak self] in self?.showCapture() }
+        hotkey = Hotkey { [weak self] in self?.captureShortcut() }
         preferences.hotkeyAvailable = hotkey != nil
         readyForCapture = true
         NSApp.servicesProvider = self
@@ -101,6 +103,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
         return true
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        inbox.refreshSnoozes()
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showCapture()
         return false
@@ -108,6 +114,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
 
     private func applyPreferences() {
         popover?.appearance = preferences.appearance.native
+        dragTarget?.appearance = preferences.appearance.native
         inboxWindow?.appearance = preferences.appearance.native
         settingsWindow?.appearance = preferences.appearance.native
         aboutWindow?.appearance = preferences.appearance.native
@@ -163,6 +170,57 @@ final class Controller: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
         }
     }
 
+    private func captureShortcut() {
+        guard NSEvent.pressedMouseButtons & 1 != 0 else {
+            dismissDragTarget()
+            showCapture()
+            return
+        }
+        guard dragTarget == nil else { return }
+        let pointer = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) else { return }
+        let bounds = screen.visibleFrame
+        let size = NSSize(width: 290, height: 72)
+        let x = min(max(pointer.x - size.width / 2, bounds.minX), bounds.maxX - size.width)
+        let below = pointer.y - size.height - 18
+        let y = below >= bounds.minY ? below : min(pointer.y + 18, bounds.maxY - size.height)
+        let panel = NSPanel(contentRect: NSRect(origin: NSPoint(x: x, y: y), size: size),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        panel.appearance = preferences.appearance.native
+        panel.contentViewController = NSHostingController(rootView: ShortcutDropTarget { [weak self] values in
+            guard let self else { return }
+            self.dismissDragTarget()
+            guard !values.isEmpty else { return }
+            self.draft.droppedValues = values
+            self.showCapture()
+        })
+        dragTarget = panel
+        panel.orderFrontRegardless()
+
+        let timer = Timer(timeInterval: 0.3, target: self, selector: #selector(checkDragRelease),
+                          userInfo: nil, repeats: true)
+        dragTargetTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    @objc private func checkDragRelease(_ timer: Timer) {
+        if NSEvent.pressedMouseButtons & 1 == 0 { dismissDragTarget() }
+    }
+
+    private func dismissDragTarget() {
+        dragTargetTimer?.invalidate()
+        dragTargetTimer = nil
+        dragTarget?.close()
+        dragTarget = nil
+    }
+
     private func showCapture() {
         guard let button = statusItem.button else { return }
         installEditMenu()
@@ -189,7 +247,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
                 self?.navigation.destination = destination
                 self?.openInbox()
             },
-            openSettings: { [weak self] in self?.openSettings() }
+            openSettings: { [weak self] in self?.openSettings() },
+            setKeepOpen: { [weak capture] keepOpen in
+                capture?.behavior = keepOpen ? .applicationDefined : .transient
+            }
         ))
         popover = capture
         return capture
@@ -218,7 +279,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
     @objc private func openInbox() {
         inbox.refreshVisibleLinkTitles()
         if inboxWindow == nil {
-            inboxWindow = makeWindow(title: "Tucknote", view: InboxWindow(inbox: inbox, navigation: navigation), size: NSSize(width: 780, height: 490))
+            inboxWindow = makeWindow(title: "Tucknote", view: InboxWindow(inbox: inbox, navigation: navigation), size: NSSize(width: 1080, height: 600))
         }
         show(inboxWindow)
     }
@@ -230,7 +291,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
                                             preferences: preferences,
                                             openAbout: { [weak self] in self?.openAbout() }
                                         ),
-                                        size: NSSize(width: 420, height: 320))
+                                        size: NSSize(width: 420, height: 355))
         }
         show(settingsWindow)
     }
