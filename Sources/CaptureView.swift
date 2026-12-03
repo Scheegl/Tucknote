@@ -4,7 +4,9 @@ import SwiftUI
 
 struct CaptureView: View {
     @ObservedObject var inbox: Inbox
+    @ObservedObject var preferences: Preferences
     @ObservedObject var draft: CaptureDraft
+    @State var showGuide: Bool
     var openInbox: () -> Void
     var navigate: (InboxDestination) -> Void
     var openSettings: () -> Void
@@ -46,9 +48,8 @@ struct CaptureView: View {
     }
 
     private func receiveShortcutDrop() {
-        let values = draft.droppedValues
-        guard !values.isEmpty else { return }
-        draft.droppedValues = []
+        guard let values = draft.droppedValues else { return }
+        draft.droppedValues = nil
         if searching { setSearch(false) }
         receiveDrop(values)
     }
@@ -85,6 +86,7 @@ struct CaptureView: View {
                 .accessibilityLabel("Search Scope")
                 .onChange(of: scope) { _ in selected = nil }
             } else {
+                if showGuide { captureGuide }
                 captureInput
                 HStack(spacing: 8) {
                     CaptureDropLabel(active: dropActive, hint: keepOpen ? "Drag a browser link here" : "Drop a link or text")
@@ -170,6 +172,26 @@ struct CaptureView: View {
             selected = nil
             if searching { searchFocused = true } else { focused = true }
         }
+    }
+
+    private var captureGuide: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("Try your first capture", systemImage: "link")
+                    .font(.callout.weight(.semibold))
+                Spacer()
+                Button { showGuide = false } label: { Image(systemName: "xmark") }
+                    .accessibilityLabel("Dismiss Capture Guide")
+            }
+            Text(preferences.hotkeyAvailable
+                 ? "Drag a link from your browser. While holding it, press \(preferences.shortcut.label), then drop it in Tucknote."
+                 : "The capture shortcut is unavailable. Pick another in Settings, or click Keep Open and drag a link here.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(8)
+        .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
     }
 
     private var captureInput: some View {
@@ -265,9 +287,15 @@ struct CaptureView: View {
     }
 
     private func receiveDrop(_ values: [String]) {
+        guard !values.isEmpty else {
+            pasteMessage = "Couldn’t read this drop. Copy the address and paste it here."
+            return
+        }
+        pasteMessage = nil
         if values.count == 1, let value = values.first {
             switch inbox.add(value, category: draft.category) {
             case .saved(let entry):
+                showGuide = false
                 lastSaved = entry
             case .duplicate(let entry):
                 duplicateFromDraft = false
@@ -276,7 +304,6 @@ struct CaptureView: View {
                 break
             }
         } else {
-            pasteMessage = nil
             batch = values.map { Entry(title: $0, url: webURL($0), category: draft.category) }
         }
     }
@@ -284,6 +311,7 @@ struct CaptureView: View {
     private func add() {
         switch inbox.add(draft.input, category: draft.category) {
         case .saved(let entry):
+            showGuide = false
             lastSaved = entry
             draft.clearAndAdvance()
             focused = true
@@ -297,6 +325,7 @@ struct CaptureView: View {
 }
 
 struct ShortcutDropTarget: View {
+    let accepted: @MainActor () -> Void
     let deliver: @MainActor ([String]) -> Void
     @State private var active = false
 
@@ -307,7 +336,10 @@ struct ShortcutDropTarget: View {
             .modifier(TucknoteSurface())
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .onDrop(of: DroppedCapture.types, isTargeted: $active) { providers in
-                DroppedCapture.receive(providers, deliver: deliver)
+                guard DroppedCapture.receive(providers, deliver: deliver) else { return false }
+                // Let AppKit finish dispatching the drop before closing its window.
+                DispatchQueue.main.async(execute: accepted)
+                return true
             }
     }
 }

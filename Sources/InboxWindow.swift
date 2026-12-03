@@ -53,6 +53,7 @@ struct InboxWindow: View {
     @State private var categoryName = ""
     @State private var categoryHue: Category.Hue = .rose
     @State private var dropActive = false
+    @State private var dropMessage: String?
     @State private var dropped: [Entry] = []
     @State private var backupMessage: String?
 
@@ -196,6 +197,9 @@ struct InboxWindow: View {
                                   bulkSelection: bulkMode ? $bulkIDs : nil)
                     }
                     InboxFeedback(inbox: inbox)
+                    if let dropMessage {
+                        Text(dropMessage).font(.callout).foregroundStyle(.secondary)
+                    }
                     CaptureDropLabel(active: dropActive, hint: "Drop a browser link or selected text here")
                 }
                 .buttonStyle(TucknoteFlatButton())
@@ -239,6 +243,9 @@ struct InboxWindow: View {
         .modifier(TucknoteSurface())
         .onDrop(of: DroppedCapture.types, isTargeted: $dropActive) { providers in
             DroppedCapture.receive(providers) { values in
+                dropMessage = values.isEmpty
+                    ? "Couldn’t read this drop. Copy the address and paste it into quick capture."
+                    : nil
                 dropped = values.map { Entry(title: $0, url: webURL($0)) }
             }
         }

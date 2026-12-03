@@ -28,7 +28,14 @@ final class Preferences: ObservableObject {
             onChange?()
         }
     }
+    @Published private(set) var shortcut = CaptureShortcut(rawValue: UserDefaults.standard.integer(forKey: "captureShortcut")) ?? .controlOption
     @Published var hotkeyAvailable = true
+    @Published var shortcutError: String?
+
+    func saveShortcut(_ value: CaptureShortcut) {
+        shortcut = value
+        UserDefaults.standard.set(value.rawValue, forKey: "captureShortcut")
+    }
     @Published private(set) var loginStatus = SMAppService.Status.notRegistered
     @Published private(set) var loginError: String?
     var onChange: (() -> Void)?
@@ -52,6 +59,8 @@ final class Preferences: ObservableObject {
 struct PreferencesView: View {
     @ObservedObject var preferences: Preferences
     let openAbout: () -> Void
+    let changeShortcut: (CaptureShortcut) -> Void
+    let showCaptureGuide: () -> Void
     @AppStorage(Inbox.automaticTitlesKey) private var automaticTitles = true
 
     var body: some View {
@@ -80,13 +89,26 @@ struct PreferencesView: View {
             Toggle("Fetch titles from other sites automatically", isOn: $automaticTitles)
                 .help("Reads titles and short descriptions from public HTTPS pages.")
             Divider()
-            Text(preferences.hotkeyAvailable ? "Quick capture: Control + Option + Space" :
-                    "Shortcut unavailable. Use the menu bar icon.")
-            Text("While dragging a link, press the shortcut to show a drop target.\nPaste with Command + V or Control + V.")
+            Picker("Capture Shortcut", selection: Binding(get: { preferences.shortcut }, set: changeShortcut)) {
+                ForEach(CaptureShortcut.allCases) { shortcut in
+                    Text(shortcut.label).tag(shortcut)
+                }
+            }
+            .pickerStyle(.menu)
+            .buttonStyle(.borderless)
+            if let error = preferences.shortcutError {
+                Text(error).font(.callout).foregroundStyle(.secondary)
+            }
+            Text("Press the shortcut while dragging a link to show the drop target.")
+                .fixedSize(horizontal: false, vertical: true)
                 .font(.callout).foregroundStyle(.secondary)
             Text("Select with Up or Down. Return edits. Command + Shift + A archives.")
                 .font(.callout).foregroundStyle(.secondary)
-            Button("About Tucknote…", action: openAbout)
+            HStack {
+                Button("Capture Guide", action: showCaptureGuide)
+                Spacer()
+                Button("About Tucknote…", action: openAbout)
+            }
         }
         .padding(22).frame(width: 420, alignment: .leading)
         .modifier(TucknoteSurface())
