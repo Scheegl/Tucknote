@@ -31,7 +31,9 @@
   <img src="docs/images/drag-capture.png" width="290" alt="Tucknote’s floating drop target reads Drop to save in Tucknote">
 </p>
 
-The same shortcut opens quick capture when pressed on its own. Type or paste a link, note, or task, then press **Return** to save.
+The same shortcut opens quick capture when pressed on its own. Type or paste a link, note, or task, then press **Return** to save. If the shortcut is taken, open **Settings → Capture Shortcut** to choose another. **Settings → Capture Guide** reopens the first-run walkthrough.
+
+You can drag a link or bookmark when the browser exposes its web address. For the current page, try the page icon beside the address if your browser lets you drag it, or copy and paste the address. Tucknote saves the web address right away and fetches the page title in the background when enabled.
 
 <p align="center">
   <img src="docs/images/quick-capture.png" width="420" alt="Tucknote quick capture in dark mode with a link drop area, Keep Open, and a compact list of saved entries">

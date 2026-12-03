@@ -35,6 +35,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
     private let draft = CaptureDraft()
     private var readyForCapture = false
     private var openIncomingOnLaunch = false
+    private var firstLaunchGuidePending = false
 
     private lazy var statusMenu: NSMenu = {
         let menu = NSMenu()
@@ -71,11 +72,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
         inbox.onChange = { [weak self] in self?.updateCounter() }
         preferences.onChange = { [weak self] in self?.applyPreferences() }
         applyPreferences()
-        hotkey = Hotkey { [weak self] in self?.captureShortcut() }
-        preferences.hotkeyAvailable = hotkey != nil
+        changeShortcut(preferences.shortcut)
         readyForCapture = true
         NSApp.servicesProvider = self
-        if openIncomingOnLaunch { showCapture() }
+        firstLaunchGuidePending = !UserDefaults.standard.bool(forKey: "hasOpenedCaptureGuide") && inbox.entries.isEmpty
+        if openIncomingOnLaunch || firstLaunchGuidePending {
+            DispatchQueue.main.async { [weak self] in self?.showCapture() }
+        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -170,6 +173,30 @@ final class Controller: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
         }
     }
 
+    private func changeShortcut(_ shortcut: CaptureShortcut) {
+        guard shortcut != preferences.shortcut || hotkey == nil else {
+            preferences.shortcutError = nil
+            return
+        }
+        guard let candidate = Hotkey(shortcut: shortcut, action: { [weak self] in self?.captureShortcut() }) else {
+            preferences.hotkeyAvailable = hotkey != nil
+            preferences.shortcutError = hotkey == nil
+                ? "The shortcut is unavailable. Choose another or use the menu bar icon."
+                : "\(shortcut.label) is unavailable. Your previous shortcut is still active."
+            return
+        }
+        hotkey = candidate
+        preferences.saveShortcut(shortcut)
+        preferences.hotkeyAvailable = true
+        preferences.shortcutError = nil
+    }
+
+    private func showCaptureGuide() {
+        firstLaunchGuidePending = true
+        if popover?.isShown == true { popover?.close() }
+        showCapture()
+    }
+
     private func captureShortcut() {
         guard NSEvent.pressedMouseButtons & 1 != 0 else {
             dismissDragTarget()
@@ -194,13 +221,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
         panel.level = .popUpMenu
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.appearance = preferences.appearance.native
-        panel.contentViewController = NSHostingController(rootView: ShortcutDropTarget { [weak self] values in
-            guard let self else { return }
-            self.dismissDragTarget()
-            guard !values.isEmpty else { return }
-            self.draft.droppedValues = values
-            self.showCapture()
-        })
+        panel.contentViewController = NSHostingController(rootView: ShortcutDropTarget(
+            accepted: { [weak self] in self?.dismissDragTarget() },
+            deliver: { [weak self] values in
+                guard let self else { return }
+                self.draft.droppedValues = values
+                self.showCapture()
+            }
+        ))
         dragTarget = panel
         panel.orderFrontRegardless()
 
@@ -239,9 +267,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
         capture.behavior = .transient
         capture.delegate = self
         capture.appearance = preferences.appearance.native
+        let showGuide = firstLaunchGuidePending
+        firstLaunchGuidePending = false
+        if showGuide { UserDefaults.standard.set(true, forKey: "hasOpenedCaptureGuide") }
         capture.contentViewController = NSHostingController(rootView: CaptureView(
             inbox: inbox,
+            preferences: preferences,
             draft: draft,
+            showGuide: showGuide,
             openInbox: { [weak self] in self?.openInbox() },
             navigate: { [weak self] destination in
                 self?.navigation.destination = destination
@@ -289,9 +322,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWi
         if settingsWindow == nil {
             settingsWindow = makeWindow(title: "Tucknote Settings", view: PreferencesView(
                                             preferences: preferences,
-                                            openAbout: { [weak self] in self?.openAbout() }
+                                            openAbout: { [weak self] in self?.openAbout() },
+                                            changeShortcut: { [weak self] in self?.changeShortcut($0) },
+                                            showCaptureGuide: { [weak self] in self?.showCaptureGuide() }
                                         ),
-                                        size: NSSize(width: 420, height: 355))
+                                        size: NSSize(width: 420, height: 390))
         }
         show(settingsWindow)
     }

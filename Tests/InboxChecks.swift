@@ -80,12 +80,47 @@ enum InboxChecks {
 
     @MainActor
     private static func checkDrop() async {
-        let payload = "https://example.org/one\nhttps://example.org/two"
-        let provider = NSItemProvider(object: payload as NSString)
-        let delivered: [String] = await withCheckedContinuation { continuation in
-            precondition(DroppedCapture.receive([provider]) { continuation.resume(returning: $0) })
+        func collect(_ providers: [NSItemProvider]) async -> [String] {
+            await withCheckedContinuation { continuation in
+                precondition(DroppedCapture.receive(providers) { continuation.resume(returning: $0) })
+            }
         }
-        precondition(delivered == ["https://example.org/one", "https://example.org/two"])
+
+        let first = "https://example.org/one"
+        let second = "https://example.org/two"
+        let payload = "\(first)\n\(second)"
+        let list = await collect([NSItemProvider(object: payload as NSString)])
+        precondition(list == [first, second])
+
+        let bookmarkData = try! PropertyListSerialization.data(
+            fromPropertyList: [[first, second, "file:///tmp/test", "javascript:alert(1)"], ["First", "Second", "", ""]],
+            format: .binary, options: 0
+        )
+        let bookmarks = NSItemProvider()
+        bookmarks.registerDataRepresentation(forTypeIdentifier: DroppedCapture.browserBookmarks.identifier,
+                                             visibility: .all) { completion in
+            completion(bookmarkData, nil)
+            return nil
+        }
+        let nativeURL = NSItemProvider(object: URL(string: first)! as NSURL)
+        let addresses = await collect([bookmarks, nativeURL])
+        precondition(addresses == [first, second])
+
+        let labeled = NSItemProvider(object: "The title displayed in the browser" as NSString)
+        labeled.registerDataRepresentation(forTypeIdentifier: "public.url", visibility: .all) { completion in
+            completion(Data(second.utf8), nil)
+            return nil
+        }
+        let labeledAddress = await collect([labeled])
+        precondition(labeledAddress == [second])
+
+        let note = "A thought\nAnd another thought"
+        let selected = await collect([NSItemProvider(object: note as NSString)])
+        precondition(selected == [note])
+
+        let file = NSItemProvider(object: URL(fileURLWithPath: "/tmp/example.webloc") as NSURL)
+        let rejected = await collect([file])
+        precondition(rejected.isEmpty)
     }
 
     @MainActor
